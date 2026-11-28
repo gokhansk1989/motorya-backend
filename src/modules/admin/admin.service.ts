@@ -903,7 +903,17 @@ export class AdminService {
       this.prisma.report.count({ where }),
     ]);
 
-    return { items, meta: { total, page, limit, totalPages: Math.ceil(total / limit) } };
+    // Kullanici sikayetlerinde (targetType USER) ilan yok; panel sikayet
+    // edilen kisiyi gosterebilsin diye adi ekleniyor. Report.targetUserId
+    // bir iliski degil, bu yuzden ayri sorgu.
+    const hedefIdler = [...new Set(items.map((r) => r.targetUserId).filter((x): x is string => !!x))];
+    const hedefler = hedefIdler.length
+      ? await this.prisma.user.findMany({ where: { id: { in: hedefIdler } }, select: { id: true, displayName: true } })
+      : [];
+    const hedefAdi = new Map(hedefler.map((u) => [u.id, u]));
+    const zengin = items.map((r) => ({ ...r, targetUser: r.targetUserId ? hedefAdi.get(r.targetUserId) ?? null : null }));
+
+    return { items: zengin, meta: { total, page, limit, totalPages: Math.ceil(total / limit) } };
   }
 
   async updateReportStatus(id: string, adminId: string, status: ReportStatus, note?: string) {

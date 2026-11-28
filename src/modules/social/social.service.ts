@@ -37,6 +37,48 @@ export class SocialService {
     return { following: true };
   }
 
+  async reportUser(reporterId: string, targetUserId: string, reason: string, description?: string, conversationId?: string) {
+    if (reporterId === targetUserId) throw new ForbiddenException('Kendinizi şikâyet edemezsiniz');
+    const target = await this.prisma.user.findUnique({ where: { id: targetUserId }, select: { id: true } });
+    if (!target) throw new NotFoundException('Kullanıcı bulunamadı');
+
+    // Konusma yalnizca iki taraf da katilimciysa sikayete baglaniyor:
+    // aksi halde baskasinin konusmasi moderatore acilabilirdi.
+    let konusma: string | null = null;
+    if (conversationId) {
+      const k = await this.prisma.conversation.findFirst({
+        where: {
+          id: conversationId,
+          AND: [
+            { participants: { some: { userId: reporterId } } },
+            { participants: { some: { userId: targetUserId } } },
+          ],
+        },
+        select: { id: true },
+      });
+      konusma = k?.id ?? null;
+    }
+
+    const acik = await this.prisma.report.findFirst({
+      where: { reporterId, targetType: 'USER', targetUserId, status: { in: ['OPEN', 'REVIEWED'] } },
+      select: { id: true },
+    });
+    if (acik) return { alreadyReported: true };
+
+    const r = await this.prisma.report.create({
+      data: {
+        reporterId,
+        targetType: 'USER',
+        targetUserId,
+        conversationId: konusma,
+        reason: description ? `${reason}: ${description}` : reason,
+        status: 'OPEN',
+      },
+      select: { id: true },
+    });
+    return { id: r.id, alreadyReported: false };
+  }
+
   async toggleBlock(blockerId: string, blockedId: string) {
     if (blockerId === blockedId) throw new ForbiddenException('Kendinizi engelleyemezsiniz');
 
